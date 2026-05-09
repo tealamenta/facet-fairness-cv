@@ -70,7 +70,17 @@ def main(
             help="Stratified subsample of TRAIN; None for full pool.",
         ),
     ] = 10_000,
-    num_workers: Annotated[int, typer.Option("--num-workers", help="DataLoader workers.")] = 4,
+    num_workers: Annotated[
+        int,
+        typer.Option(
+            "--num-workers",
+            help=(
+                "DataLoader workers. Defaults to 0 because PyTorch MPS + "
+                "multiprocessing produces NaN losses on Apple Silicon "
+                "(known issue). Override at your own risk on CUDA."
+            ),
+        ),
+    ] = 0,
     pretrained: Annotated[
         bool,
         typer.Option(
