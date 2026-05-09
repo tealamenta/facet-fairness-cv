@@ -30,6 +30,7 @@ References:
 from __future__ import annotations
 
 import math
+from contextlib import AbstractContextManager  # noqa: TC003 -- runtime annotation
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -334,7 +335,13 @@ def train_baseline(
     history: list[tuple[int, EpochMetrics, EpochMetrics]] = []
 
     use_mlflow = mlflow_run_name is not None and _MLFLOW_AVAILABLE
-    mlflow_ctx = mlflow.start_run(run_name=mlflow_run_name) if use_mlflow else _NullContext()
+    mlflow_ctx: AbstractContextManager[object]
+    if use_mlflow:
+        mlflow.set_tracking_uri("file:./mlruns")
+        mlflow.set_experiment("fairface_baseline")
+        mlflow_ctx = mlflow.start_run(run_name=mlflow_run_name)
+    else:
+        mlflow_ctx = _NullContext()
 
     with mlflow_ctx:
         for epoch in range(1, max_epochs + 1):
