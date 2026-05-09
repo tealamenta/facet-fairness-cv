@@ -116,7 +116,16 @@ def _adversarial_one_epoch(
         adv_loss = adv_criterion(out.adv_logits, race_labels)
         total_loss = task_loss.total + lambda_adv * adv_loss
 
+        # NaN/Inf guard: see train_one_epoch for the rationale.
+        if not torch.isfinite(total_loss):
+            optimizer.zero_grad(set_to_none=True)
+            continue
         total_loss.backward()
+        # Gradient clipping (same rationale as in train_one_epoch):
+        # adversarial training combines two losses, which compounds the
+        # risk of gradient explosion in the first batches. max_norm=1.0
+        # is the HuggingFace / Lightning / DeepSpeed default.
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
 
         # Bookkeeping

@@ -210,7 +210,20 @@ def train_one_epoch(
             age_labels=age_labels,
             sample_weights=batch_weights,
         )
+        # NaN/Inf guard: skip batches that produced an unstable loss.
+        # MPS occasionally emits NaN in custom CE reductions; rather
+        # than poisoning the model parameters via a NaN backward pass,
+        # we discard the batch's gradients and continue. This is the
+        # pattern used by HuggingFace transformers and PyTorch Lightning.
+        if not torch.isfinite(loss.total):
+            optimizer.zero_grad(set_to_none=True)
+            continue
         loss.total.backward()  # type: ignore[no-untyped-call]
+        # Gradient clipping prevents catastrophic overflow during the
+        # first batches of training (especially when sample_weights
+        # amplify the loss scale). max_norm=1.0 follows the standard
+        # used by HuggingFace / Lightning / DeepSpeed defaults.
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
 
         _accumulate_loss(running_loss, loss.detach_to_dict())
