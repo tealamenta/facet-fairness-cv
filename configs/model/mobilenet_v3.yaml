@@ -1,0 +1,36 @@
+# ============================================================================
+# MobileNetV3-Large backbone with unified 18-dim head.
+# Primary backbone for this project.
+#
+# Justification: MobileNetV3-Large offers a strong accuracy/compute trade-off
+# on Apple Silicon (~3 min/epoch on M1 with batch 32, FairFace 10K subset)
+# while being academically grounded for fairness-aware face analysis,
+# following TrustSkin (2025) and the broader fairness CV literature.
+# ============================================================================
+
+_target_: facet_fairness.models.unified_head.UnifiedHeadModel
+
+backbone: mobilenet_v3_large
+pretrained: true
+pretrained_weights: IMAGENET1K_V2  # latest torchvision weights
+
+# Number of output logits = 7 race + 2 gender + 9 age = 18.
+# This is fixed by the schema (see facet_fairness.data.schema).
+
+# --- Optimizer ---
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 1.0e-4         # FairFace paper convention
+  weight_decay: 1.0e-4
+  betas: [0.9, 0.999]
+
+# --- Learning rate scheduler ---
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  T_max: 20
+  eta_min: 1.0e-6
+
+# --- Training hyperparameters ---
+epochs: 20
+gradient_clip_norm: 1.0
+mixed_precision: false  # MPS does not yet support full AMP

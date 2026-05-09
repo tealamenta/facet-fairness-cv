@@ -1,0 +1,43 @@
+# ============================================================================
+# FairFace dataset configuration.
+# ============================================================================
+
+_target_: facet_fairness.data.datamodule.FairFaceDataModule
+
+# --- HuggingFace dataset identifier ---
+hf_repo_id: HuggingFaceM4/FairFace
+hf_config_name: "0.25"
+
+# --- Adaptive sampling protocol ---
+# Stage 1: stratified subsample of N images for fast iteration on M1.
+# Stage 2: set to null for the full ~108K dataset.
+subsample_size: 10000
+subsample_stratify_by: race
+
+# --- Splits (deterministic, stratified by race) ---
+split_ratios:
+  train: 0.80
+  val: 0.10
+  test: 0.10
+split_stratify_by: race
+
+# --- Image preprocessing ---
+image_size: 224
+normalize_mean: [0.485, 0.456, 0.406]
+normalize_std: [0.229, 0.224, 0.225]
+
+# --- DataLoader settings (tuned for Apple M1 MPS) ---
+batch_size: 32
+num_workers: 4
+pin_memory: false
+persistent_workers: true
+drop_last: false
+
+# --- Augmentations (training only) ---
+augment_train: true
+augment_horizontal_flip: 0.5
+augment_color_jitter:
+  brightness: 0.2
+  contrast: 0.2
+  saturation: 0.2
+augment_rotation_degrees: 10

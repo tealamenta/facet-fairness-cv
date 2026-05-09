@@ -1,0 +1,25 @@
+# ============================================================================
+# MobileNetV2 backbone -- ultra-light alternative for fast iteration / debug.
+# Approximately 2 min/epoch on M1 with batch 32, FairFace 10K subset.
+# ============================================================================
+
+_target_: facet_fairness.models.unified_head.UnifiedHeadModel
+
+backbone: mobilenet_v2
+pretrained: true
+pretrained_weights: IMAGENET1K_V2
+
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  betas: [0.9, 0.999]
+
+scheduler:
+  _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+  T_max: 20
+  eta_min: 1.0e-6
+
+epochs: 20
+gradient_clip_norm: 1.0
+mixed_precision: false

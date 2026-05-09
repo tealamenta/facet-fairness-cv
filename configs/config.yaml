@@ -1,0 +1,62 @@
+# ============================================================================
+# Root Hydra config -- composes all sub-configs.
+# ============================================================================
+# Override examples:
+#   python -m facet_fairness.cli train data.subsample_size=null
+#   python -m facet_fairness.cli train model=resnet50 data.batch_size=64
+#   python -m facet_fairness.cli train +experiment=baseline
+# ============================================================================
+
+defaults:
+  - data: fairface
+  - model: mobilenet_v3
+  - _self_
+
+# ----------------------------------------------------------------------------
+# Run identification and reproducibility.
+# ----------------------------------------------------------------------------
+seed: 42
+deterministic: true
+
+# ----------------------------------------------------------------------------
+# Compute device. Auto-selects MPS on Apple Silicon, falls back to CPU.
+# Override with device=cpu for reproducibility checks.
+# ----------------------------------------------------------------------------
+device: auto
+
+# ----------------------------------------------------------------------------
+# Output paths (relative to PROJECT_ROOT).
+# ----------------------------------------------------------------------------
+paths:
+  data_root: data/raw/fairface
+  splits_dir: data/processed/splits
+  outputs_dir: outputs
+  logs_dir: logs
+  mlruns_dir: mlruns
+
+# ----------------------------------------------------------------------------
+# Logging.
+# ----------------------------------------------------------------------------
+logging:
+  level: INFO
+  log_file: logs/run.log
+
+# ----------------------------------------------------------------------------
+# MLflow tracking.
+# ----------------------------------------------------------------------------
+mlflow:
+  experiment_name: facet-fairness-cv
+  tracking_uri: file:./mlruns
+  log_artifacts: true
+
+# ----------------------------------------------------------------------------
+# Hydra runtime configuration.
+# ----------------------------------------------------------------------------
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  sweep:
+    dir: outputs/multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: ${hydra.job.num}
+  job:
+    chdir: false

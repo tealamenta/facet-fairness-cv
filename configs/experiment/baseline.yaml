@@ -1,0 +1,13 @@
+# @package _global_
+
+# ============================================================================
+# Baseline experiment: standard cross-entropy training without any fairness
+# mitigation. Reference point for all subsequent fairness comparisons.
+# ============================================================================
+
+defaults:
+  - override /data: fairface
+  - override /model: mobilenet_v3
+
+experiment_name: baseline
+fairness_method: none
