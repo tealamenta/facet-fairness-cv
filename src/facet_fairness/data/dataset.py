@@ -115,6 +115,38 @@ class FairFaceDataset(Dataset[FairFaceSample]):  # type: ignore[misc]
         )
 
     # ------------------------------------------------------------------ Helpers
+    @property
+    def indices(self) -> list[int]:
+        """Return a copy of the original-pool indices exposed by this dataset.
+
+        Used by fairness scripts that need to map subset positions back
+        to indices into the underlying HuggingFace pool (e.g. for
+        Kamiran-Calders reweighting in Phase 3.E.2).
+        """
+        return list(self._indices)
+
+    @property
+    def hf_dataset(self) -> HFDataset:
+        """Return the underlying HuggingFace ``Dataset``."""
+        return self._hf_dataset
+
+    def get_label_array(self, key: str) -> np.ndarray[Any, Any]:
+        """Return a numpy array of integer labels for one of the FairFace tasks.
+
+        Args:
+            key: One of ``"race"``, ``"gender"``, ``"age"``.
+
+        Returns:
+            ``(N,)`` int64 array of labels, where ``N == len(self)``.
+        """
+        if key not in {"race", "gender", "age"}:
+            msg = f"key must be one of race / gender / age, got {key!r}."
+            raise ValueError(msg)
+        return np.array(
+            [self._hf_dataset[i][key] for i in self._indices],
+            dtype=np.int64,
+        )
+
     @classmethod
     def _validate_columns(cls, hf_dataset: HFDataset) -> None:
         """Ensure the underlying dataset exposes the required columns.

@@ -245,6 +245,31 @@ class FairFaceDataModule:
         assert self._splits is not None, "splits must be built by setup()"
         return self._splits
 
+    @property
+    def train_dataset(self) -> FairFaceDataset:
+        """Return the training :class:`FairFaceDataset` (after :meth:`setup`).
+
+        Used by fairness scripts that need to inspect or relabel the
+        training subset (e.g. for Kamiran-Calders reweighting in
+        Phase 3.E.2).
+        """
+        self._require_setup()
+        assert self._train_dataset is not None, "train_dataset must be built by setup()"
+        return self._train_dataset
+
+    @property
+    def n_total_samples(self) -> int:
+        """Return the size of the underlying full HuggingFace pool.
+
+        This counts every sample in the HuggingFace split that was
+        loaded by :meth:`setup`, regardless of whether it ended up in
+        train / val / test or was subsampled out. Used by fairness
+        scripts to allocate per-index weight tensors.
+        """
+        self._require_setup()
+        assert self._train_dataset is not None, "setup() must populate the datasets first"
+        return len(self._train_dataset.hf_dataset)
+
     # ---------------------------------------------------------- Internals
     def _maybe_subsample_train(self, *, train_indices: list[int], hf_pool: object) -> list[int]:
         """Return either all train indices or a stratified subsample of them.
