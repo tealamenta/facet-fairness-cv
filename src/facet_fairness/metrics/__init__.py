@@ -1,3 +1,1 @@
-"""facet_fairness.metrics subpackage."""
-
-from __future__ import annotations
+"""Bias and fairness metrics for FairFace experiments."""

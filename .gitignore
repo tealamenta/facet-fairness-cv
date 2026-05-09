@@ -147,3 +147,5 @@ reports/latex/*.fls
 reports/latex/*.fdb_latexmk
 reports/latex/*.bbl
 reports/latex/*.blg
+# Backup files
+*.bak
