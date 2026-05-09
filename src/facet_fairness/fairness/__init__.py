@@ -1,3 +1,1 @@
-"""facet_fairness.fairness subpackage."""
-
-from __future__ import annotations
+"""Pre-, in-, and post-processing fairness mitigation methods."""
