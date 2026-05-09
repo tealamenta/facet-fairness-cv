@@ -286,6 +286,8 @@ module = [
     "rich.*",
     "hydra.*",
     "omegaconf.*",
+    "PIL.*",
+    "torch.utils.*",
 ]
 ignore_missing_imports = true
 
