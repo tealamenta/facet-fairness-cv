@@ -25,7 +25,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import torch
 import typer
@@ -45,7 +45,7 @@ from facet_fairness.fairness.reweighting import (  # noqa: E402
 from facet_fairness.models.mobilenet import build_baseline_model  # noqa: E402
 from facet_fairness.training.loop import train_baseline  # noqa: E402
 from facet_fairness.training.loss import MultiTaskLoss  # noqa: E402
-from facet_fairness.utils.device import get_device, log_device_info  # noqa: E402
+from facet_fairness.utils.device import DeviceType, get_device, log_device_info  # noqa: E402
 from facet_fairness.utils.logging import configure_logging  # noqa: E402
 from facet_fairness.utils.seeds import set_global_seed  # noqa: E402
 
@@ -136,6 +136,16 @@ def main(
         ),
     ] = True,
     seed: Annotated[int, typer.Option("--seed", help="Master random seed.")] = 42,
+    device_pref: Annotated[
+        str | None,
+        typer.Option(
+            "--device",
+            help=(
+                "Force a compute device: 'cpu', 'mps', or 'cuda'. Default: "
+                "auto-select. Use 'cpu' if you observe NaN/Inf losses on MPS."
+            ),
+        ),
+    ] = None,
     cache_dir: Annotated[
         Path, typer.Option("--cache-dir", help="HuggingFace dataset cache.")
     ] = DEFAULT_CACHE_DIR,
@@ -173,7 +183,7 @@ def main(
     logger.info("Learning rate : {}", learning_rate)
     logger.info("Pretrained    : {}", pretrained)
 
-    device = get_device()
+    device = get_device(prefer=cast("DeviceType | None", device_pref))
     log_device_info(device)
 
     logger.info("Building data module...")
