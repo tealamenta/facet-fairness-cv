@@ -356,3 +356,7 @@ exclude_lines = [
 [tool.bandit]
 exclude_dirs = ["tests", ".venv", "outputs", "mlruns"]
 skips = ["B101"]  # assert_used: pytest tests rely on assert by design
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
