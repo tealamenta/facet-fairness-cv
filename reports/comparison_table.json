@@ -1,0 +1,18 @@
+{
+  "methods": [
+    {
+      "key": "baseline",
+      "display": "Baseline",
+      "n_test": 8672,
+      "gender_accuracy": 0.8613929889298892,
+      "gender_accuracy_ci_low": 0.8539603558447268,
+      "gender_accuracy_ci_high": 0.868505589360778,
+      "race_gender_gap": 0.10595899597624059,
+      "gap_observed": 0.10595899597624059,
+      "gap_ci_lower": 0.07774175604630645,
+      "gap_ci_upper": 0.1335435159425255,
+      "gap_p_value": 0.0
+    }
+  ],
+  "metrics": {}
+}
