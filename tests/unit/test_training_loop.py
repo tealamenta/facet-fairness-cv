@@ -231,3 +231,96 @@ class TestEpochMetricsFlat:
         flat = out.to_flat_dict(prefix="train/")
         assert "train/loss/total" in flat
         assert "train/race/accuracy" in flat
+
+
+class TestSampleWeightsPerIndex:
+    """Tests for the sample_weights_per_index option in train_one_epoch."""
+
+    def test_none_matches_baseline_behavior(self, model: TinyModel, device: torch.device) -> None:
+        """sample_weights_per_index=None must reproduce the original behaviour."""
+        torch.manual_seed(0)
+        criterion = MultiTaskLoss()
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.0)  # lr=0 to keep weights still
+        # Build a fixed batch including 'index' field.
+        batch = _fake_batch(batch_size=4)
+        batch["index"] = torch.tensor([0, 1, 2, 3], dtype=torch.long)
+        out_baseline = train_one_epoch(
+            model=model,
+            dataloader=[batch],
+            criterion=criterion,
+            optimizer=optimizer,
+            device=device,
+            sample_weights_per_index=None,
+        )
+        assert isinstance(out_baseline, EpochMetrics)
+        assert "total" in out_baseline.loss
+
+    def test_uniform_weights_match_no_weights(self, device: torch.device) -> None:
+        """All-ones weights produce loss equal to the unweighted case."""
+        criterion = MultiTaskLoss()
+        # Two separate optimizers / model copies to keep training independent.
+        torch.manual_seed(42)
+        model_a = TinyModel()
+        model_b = TinyModel()
+        # Initialize identically.
+        model_b.load_state_dict(model_a.state_dict())
+        opt_a = torch.optim.SGD(model_a.parameters(), lr=0.0)
+        opt_b = torch.optim.SGD(model_b.parameters(), lr=0.0)
+
+        batch = _fake_batch(batch_size=4)
+        batch["index"] = torch.tensor([0, 1, 2, 3], dtype=torch.long)
+        weights = torch.ones(4, dtype=torch.float32)
+
+        out_a = train_one_epoch(
+            model=model_a,
+            dataloader=[batch],
+            criterion=criterion,
+            optimizer=opt_a,
+            device=device,
+            sample_weights_per_index=None,
+        )
+        out_b = train_one_epoch(
+            model=model_b,
+            dataloader=[batch],
+            criterion=criterion,
+            optimizer=opt_b,
+            device=device,
+            sample_weights_per_index=weights,
+        )
+        # With identical models, lr=0, and uniform weights, total loss
+        # values must match within float tolerance.
+        assert abs(out_a.loss["total"] - out_b.loss["total"]) < 1e-5
+
+    def test_nonuniform_weights_changes_loss(self, device: torch.device) -> None:
+        """Heterogeneous weights yield a different loss than uniform."""
+        criterion = MultiTaskLoss()
+        torch.manual_seed(0)
+        model_a = TinyModel()
+        model_b = TinyModel()
+        model_b.load_state_dict(model_a.state_dict())
+        opt_a = torch.optim.SGD(model_a.parameters(), lr=0.0)
+        opt_b = torch.optim.SGD(model_b.parameters(), lr=0.0)
+
+        batch = _fake_batch(batch_size=4)
+        batch["index"] = torch.tensor([0, 1, 2, 3], dtype=torch.long)
+        # Strongly heterogeneous: huge weight on first sample.
+        weights = torch.tensor([10.0, 0.1, 0.1, 0.1], dtype=torch.float32)
+
+        out_uniform = train_one_epoch(
+            model=model_a,
+            dataloader=[batch],
+            criterion=criterion,
+            optimizer=opt_a,
+            device=device,
+            sample_weights_per_index=torch.ones(4),
+        )
+        out_skewed = train_one_epoch(
+            model=model_b,
+            dataloader=[batch],
+            criterion=criterion,
+            optimizer=opt_b,
+            device=device,
+            sample_weights_per_index=weights,
+        )
+        # Skewed weights should change the loss meaningfully.
+        assert abs(out_uniform.loss["total"] - out_skewed.loss["total"]) > 1e-4

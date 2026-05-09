@@ -155,6 +155,7 @@ def train_one_epoch(
     criterion: MultiTaskLoss,
     optimizer: Optimizer,
     device: torch.device,
+    sample_weights_per_index: torch.Tensor | None = None,
     log_every: int = 20,
 ) -> EpochMetrics:
     """Run a single training epoch.
@@ -166,6 +167,13 @@ def train_one_epoch(
         criterion: Multi-task loss.
         optimizer: Optimizer to step.
         device: Compute device (CPU / CUDA / MPS).
+        sample_weights_per_index: Optional ``(N_total,)`` tensor of
+            per-sample weights indexed by the dataset's original
+            indices. When provided, each batch's weights are gathered
+            via ``sample_weights_per_index[batch["index"]]`` and passed
+            to the loss for sample-weighted cross-entropy. This is the
+            mechanism used by the Kamiran-Calders pre-processing
+            fairness method (Phase 3.B).
         log_every: Log a status line every ``log_every`` batches.
 
     Returns:
@@ -189,6 +197,10 @@ def train_one_epoch(
 
         optimizer.zero_grad(set_to_none=True)
         out: HeadOutput = model(images)
+        if sample_weights_per_index is not None:
+            batch_weights = sample_weights_per_index[batch["index"]].to(device, non_blocking=True)
+        else:
+            batch_weights = None
         loss: LossOutput = criterion(
             race_logits=out.race,
             gender_logits=out.gender,
@@ -196,6 +208,7 @@ def train_one_epoch(
             race_labels=race_labels,
             gender_labels=gender_labels,
             age_labels=age_labels,
+            sample_weights=batch_weights,
         )
         loss.total.backward()  # type: ignore[no-untyped-call]
         optimizer.step()
@@ -307,6 +320,7 @@ def train_baseline(
     patience: int,
     output_dir: Path,
     mlflow_run_name: str | None = None,
+    sample_weights_per_index: torch.Tensor | None = None,
     log_every: int = 20,
 ) -> TrainingResult:
     """Train a model end-to-end with early stopping and checkpointing.
@@ -325,6 +339,12 @@ def train_baseline(
         output_dir: Directory where ``best.pt`` and ``last.pt`` live.
         mlflow_run_name: If given AND MLflow is importable, an MLflow
             run is started and per-epoch metrics are logged.
+        sample_weights_per_index: Optional ``(N_total,)`` per-sample
+            weight tensor; forwarded to :func:`train_one_epoch`
+            for sample-weighted cross-entropy training.
+        sample_weights_per_index: Optional ``(N_total,)`` per-sample
+            weight tensor; forwarded to :func:`train_one_epoch`
+            for sample-weighted cross-entropy training.
         log_every: Forwarded to :func:`train_one_epoch`.
 
     Returns:
@@ -354,6 +374,7 @@ def train_baseline(
                 criterion=criterion,
                 optimizer=optimizer,
                 device=device,
+                sample_weights_per_index=sample_weights_per_index,
                 log_every=log_every,
             )
             val_metrics = evaluate(
