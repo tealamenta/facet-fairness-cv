@@ -120,6 +120,32 @@ class MultiTaskLoss(nn.Module):  # type: ignore[misc]
         self.gender_ce = nn.CrossEntropyLoss(weight=cw.gender, label_smoothing=label_smoothing)
         self.age_ce = nn.CrossEntropyLoss(weight=cw.age, label_smoothing=label_smoothing)
 
+    def _weighted_ce(
+        self,
+        ce: nn.CrossEntropyLoss,
+        logits: torch.Tensor,
+        labels: torch.Tensor,
+        sample_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        """Compute a per-sample CE and reduce to a weighted mean.
+
+        We construct a fresh ``nn.CrossEntropyLoss`` instance with the
+        same class weights and label smoothing as ``ce`` but with
+        ``reduction="none"``, so that we get a ``(B,)`` tensor of
+        per-sample losses. The weighted mean is then
+        ``sum(w_i * l_i) / sum(w_i)`` to keep the loss scale comparable
+        to the unweighted case.
+        """
+        per_sample_ce = nn.functional.cross_entropy(
+            logits,
+            labels,
+            weight=ce.weight,
+            label_smoothing=ce.label_smoothing,
+            reduction="none",
+        )
+        weights_sum = sample_weights.sum().clamp(min=1e-12)
+        return (per_sample_ce * sample_weights).sum() / weights_sum
+
     def forward(
         self,
         *,
@@ -129,6 +155,7 @@ class MultiTaskLoss(nn.Module):  # type: ignore[misc]
         race_labels: torch.Tensor,
         gender_labels: torch.Tensor,
         age_labels: torch.Tensor,
+        sample_weights: torch.Tensor | None = None,
     ) -> LossOutput:
         """Compute the weighted multi-task loss.
 
@@ -139,12 +166,20 @@ class MultiTaskLoss(nn.Module):  # type: ignore[misc]
             race_labels: ``(B,)`` long-tensor of race targets.
             gender_labels: ``(B,)`` long-tensor of gender targets.
             age_labels: ``(B,)`` long-tensor of age targets.
+            sample_weights: Optional ``(B,)`` per-sample weights. When provided,
+                each task's cross-entropy is computed per-sample and reduced
+                as a weighted mean.
 
         Returns:
             A :class:`LossOutput` with the per-task and total losses.
         """
-        race = self.race_ce(race_logits, race_labels)
-        gender = self.gender_ce(gender_logits, gender_labels)
-        age = self.age_ce(age_logits, age_labels)
+        if sample_weights is None:
+            race = self.race_ce(race_logits, race_labels)
+            gender = self.gender_ce(gender_logits, gender_labels)
+            age = self.age_ce(age_logits, age_labels)
+        else:
+            race = self._weighted_ce(self.race_ce, race_logits, race_labels, sample_weights)
+            gender = self._weighted_ce(self.gender_ce, gender_logits, gender_labels, sample_weights)
+            age = self._weighted_ce(self.age_ce, age_logits, age_labels, sample_weights)
         total = self.race_weight * race + self.gender_weight * gender + self.age_weight * age
         return LossOutput(total=total, race=race, gender=gender, age=age)

@@ -110,3 +110,31 @@ class TestDetachToDict:
         for v in d.values():
             assert isinstance(v, float)
             assert math.isfinite(v)
+
+
+class TestSampleWeights:
+    def test_uniform_weights_match_unweighted(self) -> None:
+        loss_fn = MultiTaskLoss()
+        batch = _fake_batch(batch_size=8)
+        unweighted = loss_fn(**batch)
+        weights = torch.ones(8)
+        weighted = loss_fn(**batch, sample_weights=weights)
+        assert torch.allclose(unweighted.race, weighted.race, atol=1e-6)
+        assert torch.allclose(unweighted.gender, weighted.gender, atol=1e-6)
+        assert torch.allclose(unweighted.age, weighted.age, atol=1e-6)
+        assert torch.allclose(unweighted.total, weighted.total, atol=1e-6)
+
+    def test_nonuniform_weights_change_loss(self) -> None:
+        loss_fn = MultiTaskLoss()
+        batch = _fake_batch(batch_size=8)
+        unweighted = loss_fn(**batch)
+        weights = torch.tensor([2.0, 2.0, 2.0, 2.0, 0.5, 0.5, 0.5, 0.5])
+        weighted = loss_fn(**batch, sample_weights=weights)
+        assert not torch.allclose(unweighted.total, weighted.total)
+
+    def test_zero_weights_still_finite(self) -> None:
+        loss_fn = MultiTaskLoss()
+        batch = _fake_batch(batch_size=4)
+        weights = torch.tensor([0.0, 1.0, 0.0, 1.0])
+        out = loss_fn(**batch, sample_weights=weights)
+        assert torch.isfinite(out.total)
