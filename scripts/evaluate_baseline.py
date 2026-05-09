@@ -54,6 +54,10 @@ DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "raw" / "fairface" / "hf_cache_0_25"
 DEFAULT_SPLITS_DIR = PROJECT_ROOT / "data" / "processed" / "splits"
 DEFAULT_FIGURES_DIR = PROJECT_ROOT / "reports" / "figures"
 
+# Threshold above which colormap cells are dark enough that text
+# annotations should be rendered in white for readability.
+_DARK_CELL_THRESHOLD: float = 0.5
+
 app = typer.Typer(add_completion=False, no_args_is_help=False)
 
 
@@ -93,13 +97,24 @@ def _plot_per_group_accuracy(
 
     fig, ax = plt.subplots(figsize=(10, 5))
     x = np.arange(len(names))
-    ax.bar(x, points, yerr=[err_lower, err_upper], capsize=4, color="#3a7ca5")
+    bars = ax.bar(x, points, yerr=[err_lower, err_upper], capsize=4, color="#3a7ca5")
     ax.set_xticks(x)
     ax.set_xticklabels(names, rotation=20, ha="right")
-    ax.set_ylim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.05)
     ax.set_ylabel("Gender prediction accuracy")
     ax.set_title("Per-race gender accuracy with 95% Wilson CI")
     ax.grid(axis="y", linestyle="--", alpha=0.5)
+    # Annotate each bar with its numeric value, placed above the upper CI.
+    for bar, p_val, up_val in zip(bars, points, uppers, strict=True):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            up_val + 0.015,
+            f"{p_val:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=9,
+            fontweight="bold",
+        )
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
     plt.close(fig)
@@ -133,6 +148,21 @@ def _plot_confusion_matrices(
         ax.set_xlabel("Predicted")
         ax.set_ylabel("True")
         fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        # Annotate each cell with its numeric value; use white text on
+        # dark cells (>= 0.5) and black on light cells for readability.
+        for i in range(cm.shape[0]):
+            for j in range(cm.shape[1]):
+                value = cm[i, j]
+                color = "white" if value >= _DARK_CELL_THRESHOLD else "black"
+                ax.text(
+                    j,
+                    i,
+                    f"{value:.2f}",
+                    ha="center",
+                    va="center",
+                    color=color,
+                    fontsize=7,
+                )
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
     plt.close(fig)
