@@ -121,9 +121,11 @@ class TestDataLoaders:
 
 
 class TestSubsampling:
-    def test_stratified_subsample(
+    def test_subsample_only_shrinks_train(
         self, fake_dataset_dict: _FakeDatasetDict, tmp_path: Path
     ) -> None:
+        # Pool has 700 samples; with 80/10/10 split, val and test get ~70 each.
+        # We then subsample train to 140 -> total ~ 140 + 70 + 70 = 280.
         dm = FairFaceDataModule(
             cache_dir=tmp_path / "cache",
             splits_dir=tmp_path / "splits",
@@ -135,11 +137,15 @@ class TestSubsampling:
         )
         with _patch_load_dataset(fake_dataset_dict):
             dm.setup()
-        # 140 / 7 races = 20 per group target
-        assert dm.splits.total <= 140
-        assert dm.splits.total >= 7 * 15  # at least 15 per race
 
-    def test_subsample_larger_than_pool_uses_full_pool(
+        # Train must be capped near subsample_size, val and test stay full.
+        n_train, n_val, n_test = dm.splits.sizes
+        assert n_train <= 140 + 7  # tolerance for per-group rounding
+        assert n_train >= 7 * 15  # at least 15 per race
+        assert n_val >= 60  # ~ 10 percent of 700
+        assert n_test >= 60
+
+    def test_subsample_larger_than_train_uses_full_train(
         self, fake_dataset_dict: _FakeDatasetDict, tmp_path: Path
     ) -> None:
         dm = FairFaceDataModule(
@@ -153,4 +159,35 @@ class TestSubsampling:
         )
         with _patch_load_dataset(fake_dataset_dict):
             dm.setup()
+        # Total must equal full pool (no subsampling occurred).
         assert dm.splits.total == 700
+
+    def test_val_and_test_are_invariant_to_subsample_size(
+        self, fake_dataset_dict: _FakeDatasetDict, tmp_path: Path
+    ) -> None:
+        # Splits cache is keyed on the full-pool labels, so val/test indices
+        # are bit-for-bit identical regardless of subsample_size.
+        dm_a = FairFaceDataModule(
+            cache_dir=tmp_path / "cache_a",
+            splits_dir=tmp_path / "splits",
+            subsample_size=140,
+            batch_size=8,
+            num_workers=0,
+            persistent_workers=False,
+            image_size=32,
+        )
+        dm_b = FairFaceDataModule(
+            cache_dir=tmp_path / "cache_b",
+            splits_dir=tmp_path / "splits",
+            subsample_size=None,
+            batch_size=8,
+            num_workers=0,
+            persistent_workers=False,
+            image_size=32,
+        )
+        with _patch_load_dataset(fake_dataset_dict):
+            dm_a.setup()
+        with _patch_load_dataset(fake_dataset_dict):
+            dm_b.setup()
+        assert dm_a.splits.val == dm_b.splits.val
+        assert dm_a.splits.test == dm_b.splits.test

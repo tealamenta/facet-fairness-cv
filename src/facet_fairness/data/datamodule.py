@@ -129,6 +129,17 @@ class FairFaceDataModule:
     def setup(self) -> None:
         """Load the dataset, compute splits, and build per-split datasets.
 
+        Protocol:
+            1. Stratified train/val/test splits are computed on the *full*
+               pool (e.g. all 86,744 FairFace train samples). Validation
+               and test partitions therefore retain the canonical
+               distribution and never shrink across stages.
+            2. If ``subsample_size`` is set (Stage 1 protocol), only the
+               *training* partition is stratifiedly subsampled. Validation
+               and test partitions are left untouched. This guarantees
+               that fairness gaps measured at Stage 1 are statistically
+               comparable to Stage 2 (full dataset) gaps.
+
         Idempotent: a second call does nothing if datasets are already built.
         """
         if self._splits is not None:
@@ -143,38 +154,47 @@ class FairFaceDataModule:
             download_mode="reuse_dataset_if_exists",
         )
 
-        # Use the largest available split as the data pool. FairFace ships
-        # with 'train' (86,744) and 'validation' (10,954); we re-split the
-        # 'train' pool ourselves so that ratios match the project protocol.
         pool_split = "train" if "train" in ds_dict else next(iter(ds_dict))
         self._hf_split_used = pool_split
         hf_pool = ds_dict[pool_split]
         logger.info("Using HF split '{}' as pool ({:,} samples)", pool_split, len(hf_pool))
 
-        # ---- Optional Stage 1 stratified subsampling ----
-        candidate_indices = self._maybe_subsample(hf_pool)
-
-        # ---- Compute (or load cached) stratified splits ----
-        labels = [int(hf_pool[int(i)][self.split_stratify_by]) for i in candidate_indices]
-        # Splits are computed on positions WITHIN ``candidate_indices``.
-        local_splits = get_or_build_splits(
-            labels=labels,
+        # ---- 1. Canonical stratified splits on the FULL pool ----
+        full_labels = [int(hf_pool[i][self.split_stratify_by]) for i in range(len(hf_pool))]
+        full_splits = get_or_build_splits(
+            labels=full_labels,
             base_dir=self.splits_dir,
             ratios=self.split_ratios,
             seed=self.seed,
             stratify_by=self.split_stratify_by,
         )
-        verify_stratification(local_splits, labels)
+        verify_stratification(full_splits, full_labels)
         logger.info(
-            "Splits: train={:,}, val={:,}, test={:,}",
-            *local_splits.sizes,
+            "Canonical splits (full pool): train={:,}, val={:,}, test={:,}",
+            *full_splits.sizes,
         )
 
-        # Translate local positions back to absolute pool indices.
-        train_abs = [int(candidate_indices[i]) for i in local_splits.train]
-        val_abs = [int(candidate_indices[i]) for i in local_splits.val]
-        test_abs = [int(candidate_indices[i]) for i in local_splits.test]
-        self._splits = local_splits
+        # ---- 2. Optional Stage 1 stratified subsample of TRAIN only ----
+        train_abs = self._maybe_subsample_train(train_indices=full_splits.train, hf_pool=hf_pool)
+        val_abs = full_splits.val
+        test_abs = full_splits.test
+
+        if len(train_abs) != len(full_splits.train):
+            logger.info(
+                "Stage 1 protocol: train subsampled to {:,} (val={:,} and test={:,} kept full).",
+                len(train_abs),
+                len(val_abs),
+                len(test_abs),
+            )
+
+        self._splits = DataSplits(
+            train=sorted(train_abs),
+            val=sorted(val_abs),
+            test=sorted(test_abs),
+            seed=full_splits.seed,
+            stratify_by=full_splits.stratify_by,
+            ratios=full_splits.ratios,
+        )
 
         # ---- Build per-split datasets with appropriate transforms ----
         train_transform = (
@@ -226,39 +246,44 @@ class FairFaceDataModule:
         return self._splits
 
     # ---------------------------------------------------------- Internals
-    def _maybe_subsample(self, hf_pool: object) -> list[int]:
-        """Return either all indices of ``hf_pool`` or a stratified subsample.
+    def _maybe_subsample_train(self, *, train_indices: list[int], hf_pool: object) -> list[int]:
+        """Return either all train indices or a stratified subsample of them.
 
         Args:
+            train_indices: Canonical train indices into ``hf_pool``.
             hf_pool: The HuggingFace dataset split serving as the pool.
 
         Returns:
-            A list of integer indices into ``hf_pool``.
+            A sorted list of absolute pool indices forming the training set.
         """
-        n_pool = len(hf_pool)  # type: ignore[arg-type]
-        if self.subsample_size is None or self.subsample_size >= n_pool:
-            logger.info("Using full pool ({:,} samples)", n_pool)
-            return list(range(n_pool))
+        n_train = len(train_indices)
+        if self.subsample_size is None or self.subsample_size >= n_train:
+            logger.info("Using full canonical training set ({:,} samples)", n_train)
+            return list(train_indices)
 
         rng = np.random.default_rng(self.seed)
         labels = np.asarray(
-            [int(hf_pool[i][self.subsample_stratify_by]) for i in range(n_pool)],  # type: ignore[index]
+            [
+                int(hf_pool[idx][self.subsample_stratify_by])  # type: ignore[index]
+                for idx in train_indices
+            ],
             dtype=np.int64,
         )
         unique = np.unique(labels)
         per_group = self.subsample_size // len(unique)
-        chosen: list[int] = []
+        chosen_local: list[int] = []
         for g in unique:
             group_idx = np.flatnonzero(labels == g)
             picked = rng.choice(group_idx, size=min(per_group, group_idx.size), replace=False)
-            chosen.extend(picked.tolist())
-        rng.shuffle(np.asarray(chosen, dtype=np.int64))
+            chosen_local.extend(picked.tolist())
+        rng.shuffle(np.asarray(chosen_local, dtype=np.int64))
+        chosen_abs = [int(train_indices[i]) for i in chosen_local]
         logger.info(
-            "Stratified subsample: {:,} samples ({} per group on average)",
-            len(chosen),
+            "Stratified subsample of training set: {:,} samples ({} per group on average)",
+            len(chosen_abs),
             per_group,
         )
-        return sorted(chosen)
+        return sorted(chosen_abs)
 
     def _make_loader(
         self, dataset: FairFaceDataset, *, shuffle: bool
