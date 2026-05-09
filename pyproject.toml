@@ -206,6 +206,7 @@ ignore = [
     "S101",   # Use of assert (needed in tests)
     "COM812", # Trailing comma (conflicts with formatter)
     "ISC001", # Implicit string concatenation (conflicts with formatter)
+    "N812",   # Lowercase as non-lowercase (e.g. import albumentations as A)
 ]
 
 [tool.ruff.lint.per-file-ignores]
