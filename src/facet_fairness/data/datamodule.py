@@ -258,6 +258,18 @@ class FairFaceDataModule:
         return self._train_dataset
 
     @property
+    def test_dataset(self) -> FairFaceDataset:
+        """Return the test :class:`FairFaceDataset` (after :meth:`setup`).
+
+        Used by Phase 4.C interpretability scripts that need to sample
+        and visualise individual test images. Mirrors the train_dataset
+        property added for Phase 3.E.
+        """
+        self._require_setup()
+        assert self._test_dataset is not None, "test_dataset must be built by setup()"
+        return self._test_dataset
+
+    @property
     def n_total_samples(self) -> int:
         """Return the size of the underlying full HuggingFace pool.
 
