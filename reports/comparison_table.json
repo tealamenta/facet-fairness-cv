@@ -27,6 +27,19 @@
       "gap_p_value": 0.0
     },
     {
+      "key": "adversarial",
+      "display": "Adversarial (GRL)",
+      "n_test": 8672,
+      "gender_accuracy": 0.8607011070110702,
+      "gender_accuracy_ci_low": 0.8532535942495225,
+      "gender_accuracy_ci_high": 0.8678291998164698,
+      "race_gender_gap": 0.13233963509399416,
+      "gap_observed": 0.13233963509399416,
+      "gap_ci_lower": 0.10237510986320367,
+      "gap_ci_upper": 0.1602858612031277,
+      "gap_p_value": 0.0
+    },
+    {
       "key": "equalized_odds",
       "display": "Equalized Odds",
       "n_test": 8672,
