@@ -162,11 +162,16 @@ def main(  # noqa: PLR0915
         device=device,
     )
 
-    val_gender_preds = val_result.gender_predictions.cpu().numpy().astype(np.int64)
+    # We pass continuous P(Female) scores to fairlearn rather than binary
+    # predictions. With binary inputs, ThresholdOptimizer can only choose
+    # to keep or flip each prediction, which collapses gender accuracy
+    # to chance level. Continuous scores let it learn meaningful per-race
+    # decision thresholds.
+    val_gender_scores = torch.softmax(val_result.gender_logits, dim=1)[:, 1].cpu().numpy()
     val_gender_labels = val_result.gender_labels.cpu().numpy().astype(np.int64)
     val_race_labels = val_result.race_labels.cpu().numpy().astype(np.int64)
 
-    test_gender_preds = test_result.gender_predictions.cpu().numpy().astype(np.int64)
+    test_gender_scores = torch.softmax(test_result.gender_logits, dim=1)[:, 1].cpu().numpy()
     test_gender_labels = test_result.gender_labels.cpu().numpy().astype(np.int64)
     test_race_labels = test_result.race_labels.cpu().numpy().astype(np.int64)
 
@@ -174,7 +179,7 @@ def main(  # noqa: PLR0915
     logger.info("Fitting EqualizedOddsCalibrator on validation set...")
     calibrator = EqualizedOddsCalibrator(constraint=constraint)
     calibrator.fit(
-        scores=val_gender_preds,
+        scores=val_gender_scores,
         labels=val_gender_labels,
         sensitive=val_race_labels,
     )
@@ -188,7 +193,7 @@ def main(  # noqa: PLR0915
     # 4. Apply on test ------------------------------------------------------
     logger.info("Applying calibrator to test set...")
     calibrated_test_preds = calibrator.predict(
-        scores=test_gender_preds,
+        scores=test_gender_scores,
         sensitive=test_race_labels,
     )
 
@@ -253,11 +258,12 @@ def main(  # noqa: PLR0915
         json.dumps(
             {
                 "metric": "race_gender_accuracy_gap",
-                "point_estimate": bootstrap.observed,
-                "ci_low": bootstrap.ci_lower,
-                "ci_high": bootstrap.ci_upper,
-                "p_value": bootstrap.p_value_zero,
+                "observed": bootstrap.observed,
+                "ci_lower": bootstrap.ci_lower,
+                "ci_upper": bootstrap.ci_upper,
+                "p_value_zero": bootstrap.p_value_zero,
                 "n_resamples": bootstrap.n_resamples,
+                "alpha": bootstrap.alpha,
             },
             indent=2,
         )

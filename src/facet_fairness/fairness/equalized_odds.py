@@ -32,7 +32,53 @@ from typing import Any
 
 import numpy as np
 from fairlearn.postprocessing import ThresholdOptimizer
-from sklearn.dummy import DummyClassifier
+from sklearn.base import BaseEstimator, ClassifierMixin
+
+# Threshold above which a continuous score is mapped to class 1
+# in the score-passing estimator. 0.5 is the standard binary cutoff.
+_BINARY_THRESHOLD: float = 0.5
+
+
+class _ScoreEstimator(BaseEstimator, ClassifierMixin):  # type: ignore[misc]
+    """Pseudo sklearn estimator returning precomputed continuous scores.
+
+    fairlearn's ThresholdOptimizer requires a fitted sklearn-compatible
+    estimator with ``predict_proba``. We bypass any real classification
+    by storing the precomputed scores on the instance and returning
+    them on demand. The class inherits from BaseEstimator + ClassifierMixin
+    so that sklearn's ``check_is_fitted`` accepts the instance.
+    """
+
+    def __init__(self) -> None:
+        """Default constructor, required by sklearn's get_params."""
+        self.scores_: np.ndarray[Any, Any] | None = None
+        self.classes_: np.ndarray[Any, Any] | None = None
+
+    def fit(
+        self,
+        x_input: np.ndarray[Any, Any],  # noqa: ARG002 -- sklearn API requirement
+        y_input: np.ndarray[Any, Any],  # noqa: ARG002 -- sklearn API requirement
+    ) -> _ScoreEstimator:
+        """sklearn-compatible fit: just declares the estimator as fitted."""
+        # The actual scores were set via set_scores() before fit; we
+        # only need to make the estimator pass check_is_fitted by
+        # touching a trailing-underscore attribute.
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def set_scores(self, scores: np.ndarray[Any, Any]) -> None:
+        """Store precomputed scores used by predict / predict_proba."""
+        self.scores_ = np.asarray(scores, dtype=np.float64)
+
+    def predict(self, x_input: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        """Return hard 0/1 predictions by thresholding scores at 0.5."""
+        scores = np.asarray(x_input, dtype=np.float64).reshape(-1)
+        return (scores >= _BINARY_THRESHOLD).astype(np.int64)
+
+    def predict_proba(self, x_input: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        """Return ``(N, 2)`` array of [P(class=0), P(class=1)] probabilities."""
+        scores = np.asarray(x_input, dtype=np.float64).reshape(-1)
+        return np.column_stack([1.0 - scores, scores])
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,20 +179,26 @@ class EqualizedOddsCalibrator:
             msg = "scores is empty."
             raise ValueError(msg)
 
-        # fairlearn's ThresholdOptimizer needs an estimator object even
-        # when we pass scores directly. A DummyClassifier fitted on the
-        # constant most-frequent class satisfies the API while being
-        # fully ignored downstream because we set prefit=True.
-        dummy = DummyClassifier(strategy="most_frequent")
-        dummy.fit(scores.reshape(-1, 1), labels)
-
+        # fairlearn's ThresholdOptimizer needs an estimator with
+        # predict_proba. We wrap our continuous scores in a minimal
+        # estimator that simply returns them as P(class=1) probabilities.
+        # This lets fairlearn learn meaningful per-group decision
+        # thresholds rather than collapsing to majority-class outputs.
+        estimator = _ScoreEstimator()
+        estimator.set_scores(scores)
+        # sklearn's check_is_fitted requires .fit() to have been called.
+        # We pass the scores as X (1-column matrix) and the labels as y;
+        # the estimator ignores both and just sets classes_ = [0, 1].
+        estimator.fit(scores.reshape(-1, 1), labels)
         self._optimizer = ThresholdOptimizer(
-            estimator=dummy,
+            estimator=estimator,
             constraints=self.constraint,
             objective=self.objective,
             prefit=True,
-            predict_method="predict",
+            predict_method="predict_proba",
         )
+        # We pass the scores themselves as the X feature matrix; the
+        # _ScoreEstimator interprets X as direct score values.
         self._optimizer.fit(scores.reshape(-1, 1), labels, sensitive_features=sensitive)
         self._n_train_samples = int(scores.size)
         self._n_groups = int(np.unique(sensitive).size)

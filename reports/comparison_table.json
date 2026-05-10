@@ -12,6 +12,32 @@
       "gap_ci_lower": 0.07774175604630645,
       "gap_ci_upper": 0.1335435159425255,
       "gap_p_value": 0.0
+    },
+    {
+      "key": "reweighted",
+      "display": "Reweighted (KC)",
+      "n_test": 8672,
+      "gender_accuracy": 0.860239852398524,
+      "gender_accuracy_ci_low": 0.8527824535365564,
+      "gender_accuracy_ci_high": 0.8673782397697606,
+      "race_gender_gap": 0.13860679994038871,
+      "gap_observed": 0.13860679994038871,
+      "gap_ci_lower": 0.10658267996949476,
+      "gap_ci_upper": 0.16775721126296025,
+      "gap_p_value": 0.0
+    },
+    {
+      "key": "equalized_odds",
+      "display": "Equalized Odds",
+      "n_test": 8672,
+      "gender_accuracy": 0.8137684501845018,
+      "gender_accuracy_ci_low": 0.8054367314794422,
+      "gender_accuracy_ci_high": 0.8218223102896003,
+      "race_gender_gap": 0.02973287951783732,
+      "gap_observed": 0.02973287951783732,
+      "gap_ci_lower": 0.022405352445097265,
+      "gap_ci_upper": 0.06489634212853994,
+      "gap_p_value": 0.0
     }
   ],
   "metrics": {}
