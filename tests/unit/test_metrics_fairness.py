@@ -10,6 +10,7 @@ import pytest
 from facet_fairness.metrics.fairness import (
     GroupRates,
     compute_fairness_report,
+    worst_case_subgroup_ratio,
 )
 
 
@@ -177,3 +178,66 @@ class TestSerialization:
         assert "n_low_confidence_groups" in d
         assert isinstance(d["per_group"], list)
         assert all(isinstance(g, dict) for g in d["per_group"])
+
+
+class TestWorstCaseSubgroupRatio:
+    """Tests for worst_case_subgroup_ratio (Phase 6.A)."""
+
+    def test_perfect_equality_returns_ratio_one(self) -> None:
+        """When every cell has 100% accuracy, ratio must be 1.0."""
+        n = 280  # 14 cells x 20 samples
+        race = np.repeat(np.arange(7), 40)
+        gender = np.tile(np.repeat(np.arange(2), 20), 7)
+        labels = np.zeros(n, dtype=np.int64)
+        predictions = np.zeros(n, dtype=np.int64)
+        result = worst_case_subgroup_ratio(
+            predictions=predictions, labels=labels, race=race, gender=gender
+        )
+        assert result.ratio == 1.0
+        assert result.min_accuracy == 1.0
+        assert result.max_accuracy == 1.0
+
+    def test_one_bad_cell_yields_low_ratio(self) -> None:
+        """If one cell has 0% accuracy and others 100%, ratio = 0.0."""
+        n = 280
+        race = np.repeat(np.arange(7), 40)
+        gender = np.tile(np.repeat(np.arange(2), 20), 7)
+        labels = np.zeros(n, dtype=np.int64)
+        predictions = np.zeros(n, dtype=np.int64)
+        # Make cell (race=0, gender=0) entirely wrong.
+        bad_mask = (race == 0) & (gender == 0)
+        predictions[bad_mask] = 1  # wrong on every sample of that cell
+        result = worst_case_subgroup_ratio(
+            predictions=predictions, labels=labels, race=race, gender=gender
+        )
+        assert result.ratio == 0.0
+        assert result.worst_cell == (0, 0)
+        assert result.min_accuracy == 0.0
+
+    def test_mismatched_shapes_raises(self) -> None:
+        """Mismatched input shapes must raise ValueError."""
+        with pytest.raises(ValueError, match="same shape"):
+            worst_case_subgroup_ratio(
+                predictions=np.zeros(10, dtype=np.int64),
+                labels=np.zeros(10, dtype=np.int64),
+                race=np.zeros(5, dtype=np.int64),
+                gender=np.zeros(10, dtype=np.int64),
+            )
+
+    def test_empty_inputs_raise(self) -> None:
+        """Empty input arrays must raise ValueError."""
+        empty = np.zeros(0, dtype=np.int64)
+        with pytest.raises(ValueError, match="empty"):
+            worst_case_subgroup_ratio(predictions=empty, labels=empty, race=empty, gender=empty)
+
+    def test_low_confidence_cells_flagged(self) -> None:
+        """Cells with fewer than 30 samples must be flagged."""
+        # 5 samples in cell (6, 1) only.
+        race = np.full(5, 6, dtype=np.int64)
+        gender = np.full(5, 1, dtype=np.int64)
+        labels = np.zeros(5, dtype=np.int64)
+        predictions = np.zeros(5, dtype=np.int64)
+        result = worst_case_subgroup_ratio(
+            predictions=predictions, labels=labels, race=race, gender=gender
+        )
+        assert (6, 1) in result.low_confidence_cells

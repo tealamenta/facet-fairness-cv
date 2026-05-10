@@ -1,0 +1,18 @@
+{
+  "overall_ece": 0.025606070682956318,
+  "n_bins": 10,
+  "n_samples": 8672,
+  "per_race_ece": {
+    "East Asian": 0.0312074790754225,
+    "Indian": 0.03661831536076282,
+    "Black": 0.032222304566233775,
+    "White": 0.02324856547120121,
+    "Middle Eastern": 0.014797815541361626,
+    "Latino_Hispanic": 0.022768661201357152,
+    "Southeast Asian": 0.03452927619909337
+  },
+  "ece_gap": 0.021820499819401193,
+  "worst_race": "Indian",
+  "best_race": "Middle Eastern",
+  "low_confidence_races": []
+}
