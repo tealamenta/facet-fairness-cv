@@ -65,7 +65,7 @@ facet-fairness-cv/
 **Prerequis** : Python 3.11, [uv](https://docs.astral.sh/uv/), macOS avec Apple Silicon (ou Linux avec CUDA).
 
 ~~~bash
-git clone https://github.com/<user>/facet-fairness-cv.git
+git clone https://github.com/tealamenta/facet-fairness-cv.git
 cd facet-fairness-cv
 uv sync
 source .venv/bin/activate
