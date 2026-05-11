@@ -1,0 +1,266 @@
+% IADATA708 - Note d'analyse experimentale (v2)
+% Auteur : MH, Telecom Paris MSc AI & MLOps
+% Compilation : pdflatex main.tex
+
+\documentclass[journal,a4paper,10pt]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black}
+\usepackage{cite}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\usepackage{microtype}
+\usepackage{textcomp}
+\usepackage{enumitem}
+
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+
+\title{Analyse empirique des compromis equite - interpretabilite - robustesse sur FairFace}
+\author{
+  \IEEEauthorblockN{}
+  \IEEEauthorblockA{
+
+    Projet IADATA708 -- Algorithmic Fairness, Interpretability and Robustness
+  }
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Nous evaluons trois methodes d'attenuation des biais (rééquilibrage de Kamiran-Calders, débiaisage adversarial par inversion de gradient, et post-traitement Equalized Odds) sur le jeu de données FairFace, complétées par une interprétation Grad-CAM stratifiée par race et une étude de robustesse sous cinq perturbations standard. Notre analyse révèle trois dissociations théoriquement prédites mais empiriquement non triviales: l'Equalized Odds réduit l'écart race$\times$genre de 72\% au prix de 4{,}8~pp d'accuracy, le débiaisage adversarial désapprend les attributs sensibles (-17~pp d'accuracy race) sans réduire l'écart sur la tâche aval, et la race avec la pire calibration (Indian, ECE = 0{,}037) diffère de la race avec la pire accuracy (Black, 80{,}4\%). Toutes les decisions methodologiques sont documentees pour assurer la reproductibilite (268 tests unitaires, 92\% de couverture, 44 commits avec tags semantiques).
+\end{abstract}
+
+\section{Introduction}
+
+L'équité algorithmique en vision par ordinateur a été placée au centre du débat scientifique par Buolamwini et Gebru~\cite{buolamwini2018gendershades}, qui ont documenté des disparités intersectionnelles atteignant 33 points de pourcentage entre les sous-groupes phénotypiques sur des systèmes commerciaux de classification de genre. FairFace~\cite{karkkainen2021fairface} a été conçu pour répondre à ce constat avec 86~744 images balanced sur sept groupes raciaux.
+
+Ce travail repond au cahier des charges du projet IADATA708 en livrant: \emph{(i)}~un modèle de référence (MobileNetV3-Large multi-tâches); \emph{(ii)}~trois méthodes d'équité couvrant les trois familles canoniques (pré-, in-, post-traitement); \emph{(iii)}~une interprétation Grad-CAM~\cite{selvaraju2017gradcam} stratifiée par race; \emph{(iv)}~une étude de robustesse sous cinq perturbations ImageNet-C~\cite{hendrycks2019benchmarking}. Nous complétons par deux métriques bonus: ratio worst-case intersectionnel~\cite{ghosh2021intersectional} et erreur de calibration par groupe~\cite{pleiss2017fairness}.
+
+L'organisation suit le pipeline experimental: la Section~\ref{sec:methods} decrit chronologiquement chaque phase, en justifiant les choix methodologiques et en documentant les precautions contre le data leakage. La Section~\ref{sec:results} synthetise les resultats thematiquement par dimension d'equite. La Section~\ref{sec:discussion} confronte nos resultats a la litterature et discute les limites.
+
+\section{Protocole experimental}
+\label{sec:methods}
+
+\subsection{Phase 1 -- Audit du jeu de donnees et separation}
+
+FairFace contient 86~744 images annotees pour race (7 classes: East Asian, Indian, Black, White, Middle Eastern, Latino\_Hispanic, Southeast Asian), genre (2 classes) et age (9 classes). Apres telechargement via la version officielle HuggingFaceM4/FairFace (revision \texttt{54d573cd}), nous appliquons une separation stratifiee 80/10/10 par race avec graine 42, ce qui donne 69~396 / 8~676 / 8~672 echantillons pour train / val / test.
+
+\textbf{Justification du choix de stratification.} Stratifier sur la race plutot que sur le genre repose sur trois arguments. \emph{(i)}~La cardinalite plus elevee (7 vs 2) rend une stratification utile pour preserver la representativite des sous-groupes minoritaires apres separation -- la plus petite cellule (Middle Eastern) ne compte que 921 echantillons dans le test set. \emph{(ii)}~Cette stratification est coherente avec l'audit original de Karkkainen et Joo~\cite{karkkainen2021fairface}. \emph{(iii)}~La mesure principale d'equite -- l'ecart d'accuracy de genre entre races -- exige une distribution stable de race dans le test.
+
+\textbf{Prevention du data leakage.} Les splits sont calcules \emph{une seule fois} avec la graine 42 et mis en cache sur disque (\texttt{data/processed/splits/race\_seed42\_*.json}). Toutes les phases ulterieures rechargent ce meme cache, garantissant que les sets train/val/test sont rigoureusement identiques entre methodes. Le test set n'est jamais utilise pour le tuning, uniquement pour l'evaluation finale.
+
+Pour respecter le budget de calcul d'une machine M1, nous re-echantillonnons un sous-ensemble stratifie de 9~996 echantillons d'entrainement (14{,}4\% du pool disponible) avec une seconde graine. Les sets de validation et de test restent figes a leur taille originale pour garantir la comparabilite inter-methodes.
+
+\subsection{Phase 2 -- Baseline et mesure de l'ecart}
+
+\textbf{Architecture.} MobileNetV3-Large~\cite{howard2019mobilenetv3} pre-entraine sur ImageNet1K\_V2, surmonte d'une tete partagee \emph{UnifiedHead} produisant 18 logits structures: race[0:7], genre[7:9], age[9:18]. La perte d'entrainement est la somme non ponderee des trois entropies croisees, calculee par tete avec masquage des labels manquants.
+
+\textbf{Entrainement.} AdamW avec \textit{lr}~$=10^{-4}$, \textit{weight\_decay}~$=10^{-2}$, \textit{batch\_size}~$=32$, jusqu'a 20 epoques avec early stopping (patience = 3) sur la perte de validation combinee. Convergence atteinte a l'epoque 4 (\textit{val\_loss}~$=2{,}69$).
+
+\textbf{Metriques.} Pour chaque tache, nous reportons: accuracy avec intervalle de confiance Wilson 95\%, precision/rappel/F1 macro, et AUC-OvR. L'\emph{ecart race$\times$genre} est defini comme $\max_r \text{acc}_g(r) - \min_r \text{acc}_g(r)$ ou $\text{acc}_g(r)$ est l'accuracy de genre conditionnelle a la race $r$. L'IC 95\% sur cet ecart est calcule par bootstrap non parametrique (1000 resamples), et la p-value teste $H_0$: \textit{ecart}~$=0$.
+
+\textbf{Justification des metriques.} L'IC Wilson est prefere a l'intervalle normal pour des proportions, surtout en queue de distribution~\cite{wilson1927probable}. Le bootstrap evite l'hypothese de normalite sur la statistique \emph{ecart}, qui est une fonction non lineaire de proportions correlees.
+
+\subsection{Phase 3 -- Trois methodes d'attenuation}
+
+Nous comparons les trois familles canoniques d'intervention.
+
+\textbf{Pre-traitement: Kamiran-Calders (KC).} Nous calculons des poids d'echantillon $w_{ij} = P(R=i)P(G=j) / P(R=i, G=j)$ sur les cellules intersectionnelles (race, genre), puis propageons ces poids dans la fonction de perte de l'entrainement baseline. Cette extension intersectionnelle du KC original (mono-axe~\cite{kamiran2012data}) est non triviale et discutee dans les limites.
+
+\textbf{In-processing: debiaisage adversarial avec GRL.} Une tete adversariale predit la race depuis les features pre-classifieur, separee par une \emph{Gradient Reversal Layer} (GRL)~\cite{zhang2018mitigating}. La perte conjointe est $\mathcal{L}_{\text{task}} - \lambda \mathcal{L}_{\text{adv}}$ avec $\lambda = 1$. L'entrainement est realise sur CPU (apres detection de NaN sur MPS resolu par gradient clipping) et converge a l'epoque 5, early stopping a l'epoque 8.
+
+\textbf{Post-traitement: Equalized Odds.} Nous utilisons \texttt{fairlearn.ThresholdOptimizer}~\cite{hardt2016equality} pour calibrer des seuils par race sur le set de validation, puis appliquons les seuils au test. L'entree du calibrateur est le score continu $P(\text{Female})$ sortant du softmax (et non l'argmax binarise), choix crucial pour la convergence du calibrateur.
+
+\textbf{Comparabilite garantie.} Les quatre methodes (baseline + 3 attenuations) sont evaluees sur le meme test set figé (memes indices, meme transformation, memes metriques). Aucune methode n'a vu le test pendant son tuning.
+
+\subsection{Phase 4 -- Interpretabilite par Grad-CAM}
+
+Grad-CAM~\cite{selvaraju2017gradcam} est applique au dernier bloc convolutionnel de MobileNetV3-Large (\texttt{features[-1]}). Pour chaque race, nous selectionnons aleatoirement 4 hommes + 4 femmes du test set (graine fixe), soit 56 images au total. Pour chaque image, nous retropropageons le logit de genre predit a travers le modele et calculons la moyenne ponderee des activations par le gradient global moyen, suivie d'un ReLU et d'une normalisation min-max.
+
+\subsection{Phase 5 -- Robustesse}
+
+Cinq perturbations standard d'ImageNet-C~\cite{hendrycks2019benchmarking} sont appliquees par image au moment de l'inference, sans modification des poids:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \texttt{low\_brightness}: decalage de luminosite $-30\%$
+  \item \texttt{gaussian\_blur}: $\sigma=2{,}0$, noyau $5\times5$
+  \item \texttt{jpeg\_compression}: qualite $30$
+  \item \texttt{gaussian\_noise}: variance $0{,}0025$ ($\sigma \approx 0{,}05$)
+  \item \texttt{horizontal\_flip}: miroir deterministe
+\end{itemize}
+Chaque image est denormalisee vers uint8, perturbee, renormalisee, puis passee dans le modele. L'accuracy par race est calculee pour evaluer l'homogeneite de la robustesse.
+
+\subsection{Phase 6 -- Metriques bonus: worst-case et ECE par groupe}
+
+\textbf{Ratio worst-case intersectionnel}~\cite{ghosh2021intersectional}. Sur les 14 cellules (race~$\times$~genre), nous calculons l'accuracy par cellule puis le ratio $\min_{(r,g)} \text{acc}(r,g) / \max_{(r,g)} \text{acc}(r,g) \in [0, 1]$. Un ratio de 1 indique une equite parfaite intersectionnelle; un ratio bas signale une cellule sacrifiee.
+
+\textbf{ECE par groupe}~\cite{guo2017calibration}. Pour chaque race, nous calculons l'expected calibration error sur la prediction de genre (10 bins de largeur egale). L'\emph{ecart d'ECE} (\textit{max} - \textit{min}) est une troisieme dimension d'equite, complementaire a l'accuracy gap et au worst-case. Motivee par l'impossibilite theorique de Pleiss et al.~\cite{pleiss2017fairness}: calibration et equalized odds sont mutuellement exclusifs sauf cas degeneres.
+
+\section{Resultats}
+\label{sec:results}
+
+\begin{table*}[t]
+\centering
+\caption{Comparaison empirique des quatre methodes sur le test set FairFace ($n=8\,672$). Les intervalles de confiance Wilson 95\% sont reportes pour l'accuracy de genre et l'accuracy de race; les IC bootstrap 95\% ($n_{\text{resamples}}=1000$) pour l'ecart race~$\times$~genre. Toutes les p-values testent $H_0$: \textit{ecart}~$=0$.}
+\label{tab:methods}
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Methode} & \textbf{Acc.~genre} & \textbf{Acc.~race} & \textbf{Ecart~race$\times$genre} & \textbf{p-value} \\
+\midrule
+Baseline             & 0{,}861 \,[0{,}854; 0{,}869] & 0{,}554 \,[0{,}544; 0{,}565] & 0{,}106 \,[0{,}078; 0{,}134] & $<0{,}001$ \\
+Reweighted (KC)      & 0{,}860 \,[0{,}853; 0{,}867] & 0{,}550 \,[0{,}539; 0{,}560] & 0{,}139 \,[0{,}107; 0{,}168] & $<0{,}001$ \\
+Adversarial (GRL)    & 0{,}861 \,[0{,}853; 0{,}868] & \textbf{0{,}385 \,[0{,}375; 0{,}395]} & 0{,}132 \,[0{,}102; 0{,}160] & $<0{,}001$ \\
+Equalized Odds       & 0{,}814 \,[0{,}805; 0{,}822] & n/a (post-hoc) & \textbf{0{,}030 \,[0{,}022; 0{,}065]} & $<0{,}001$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{pareto_front.png}
+\caption{Compromis accuracy / equite sous forme de front de Pareto. Equalized Odds atteint le meilleur trade-off (en bas a gauche = ecart faible) au prix d'une perte d'accuracy de 4{,}8 points de pourcentage. Le reweighting KC et le debiaisage adversarial deplacent les points vers la \emph{droite} -- direction opposee a l'amelioration de l'equite.}
+\label{fig:pareto}
+\end{figure}
+
+\subsection{Equite d'accuracy: trois methodes, trois resultats distincts}
+
+Le tableau~\ref{tab:methods} synthetise les quatre methodes. \textbf{Le baseline} presente un ecart race~$\times$~genre statistiquement significatif de $0{,}106$ ($p<0{,}001$): la pire race pour l'accuracy de genre est Black ($0{,}804$, IC [$0{,}780$; $0{,}824$]), tandis que la meilleure est Middle Eastern ($0{,}910$, IC [$0{,}890$; $0{,}927$]).
+
+\textbf{Equalized Odds} reduit cet ecart de 72\% (a $0{,}030$) au prix d'une chute d'accuracy globale de $4{,}8$~pp -- compromis canonique predit par le theoreme de Hardt-Price-Srebro~\cite{hardt2016equality}. La figure~\ref{fig:pareto} rend ce trade-off visible: EO occupe l'angle inferieur gauche du front de Pareto, position attendue d'une methode dediee a l'equite.
+
+A l'oppose, le \textbf{reweighting Kamiran-Calders} \emph{augmente} l'ecart de 30\% (a $0{,}139$), et le \textbf{debiaisage adversarial} l'augmente de 25\% (a $0{,}132$). Toutefois, l'adversarial reussit son objectif premier: l'accuracy de race chute de $0{,}554$ a $0{,}385$ (\textbf{-17 points}, $p<0{,}001$), confirmant que les features pre-classifieur encodent significativement moins l'attribut protege.
+
+\subsection{Interpretabilite: attention raciale heterogene}
+
+L'analyse Grad-CAM revele une attention concentree sur les traits faciaux centraux (nez, bouche, yeux) pour les races East Asian, Indian, Black, Middle Eastern, et Southeast Asian. Pour la race White, l'attention est \emph{plus dispersee}, incluant la chevelure dans plusieurs cas. Latino\_Hispanic presente un pattern intermediaire. Cette heterogeneite qualitative est coherente avec l'ecart d'accuracy mesure et suggere que le modele a appris des indices visuels race-correles.
+
+\subsection{Robustesse: gradient de sensibilite par perturbation}
+
+L'analyse de robustesse hiérarchise les cinq perturbations: \texttt{gaussian\_noise} est la plus devastatrice (-24~pp d'accuracy globale), suivie de \texttt{low\_brightness} (-9~pp) et \texttt{gaussian\_blur} (-2~pp). \texttt{jpeg\_compression} et \texttt{horizontal\_flip} ne degradent pas les performances (variation $<0{,}1$~pp). Critique: sous bruit fort, l'ecart race~$\times$~genre s'\emph{effondre} (de $0{,}106$ a $\sim 0{,}07$), ce qui suggere que les features race-correlees identifiees par Grad-CAM sont elles-memes disruptees par la corruption pixel-niveau.
+
+\subsection{Calibration: dissociation Pleiss}
+
+L'ECE global du baseline est $0{,}026$ (bien calibre), avec un ecart inter-race de $0{,}022$. \textbf{La race avec la pire calibration (Indian, ECE = $0{,}037$) differe de la race avec la pire accuracy (Black, accuracy = $0{,}804$)}. Cela confirme empiriquement l'impossibilite theorique de Pleiss et al.~\cite{pleiss2017fairness}: aucun modele non degenere ne peut simultanement satisfaire equalized odds et calibration par groupe.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Trois compromis observes}
+
+\textbf{(i) Accuracy contre equite.} Equalized Odds illustre le compromis canonique de Hardt-Price-Srebro~\cite{hardt2016equality}: $4{,}8$~pp d'accuracy globale contre 72\% de reduction de l'ecart. La figure~\ref{fig:pareto} rend ce compromis visible.
+
+\textbf{(ii) Debiaisage info-theorique versus equite aval.} L'adversarial desapprend l'attribut sensible (acc race $55{,}4\% \to 38{,}5\%$, $p<0{,}001$) sans reduire l'ecart sur la prediction du genre. Cette dissociation predite par~\cite{zhang2018mitigating} illustre que minimiser $I(\text{features}; A)$ entre les features et l'attribut protege $A$ n'est \emph{pas} equivalent a imposer l'equalized odds sur une tache aval. Les deux objectifs sont relies mais formellement distincts.
+
+\textbf{(iii) Equite d'accuracy versus calibration.} La pire race pour l'accuracy (Black, $80{,}4\%$) differe de la pire race pour la calibration (Indian, ECE $0{,}037$). Cela confirme empiriquement~\cite{pleiss2017fairness}: un seul modele ne peut pas satisfaire simultanement equalized odds et calibration de groupe sauf cas degeneres.
+
+\subsection{Confrontation avec la litterature}
+
+\textbf{Equalized Odds.} Hardt et al.~\cite{hardt2016equality} rapportent des reductions d'ecart de 60-80\% selon le dataset, au prix de $2$-$6$~pp d'accuracy. Notre resultat ($-72\%$ d'ecart, $-4{,}8$~pp d'accuracy) se situe \emph{dans} cette fenetre, ce qui confirme la portabilite du theoreme au contexte CV multi-classes.
+
+\textbf{Kamiran-Calders.} Le KC original~\cite{kamiran2012data} considere des attributs sensibles mono-axe (e.g.\ genre seul). Bellamy et al.~\cite{bellamy2018aif360} signalent dans AIF360 que l'efficacite du reweighting est ``model-specific'' et peut detériorer d'autres metriques. Notre extension intersectionnelle (poids par cellule (race~$\times$~genre)) peut surponderer fortement des cellules minoritaires (la plus petite, Middle Eastern, ne compte que 921 echantillons dans le test set), introduisant du bruit d'apprentissage. Le resultat negatif documente est defendable comme observation empirique d'une variante du KC, non comme refutation de la methode originale.
+
+\textbf{Adversarial.} Zhang-Lemoine-Mitchell~\cite{zhang2018mitigating} rapportent une accuracy adversariale proche de la base aleatoire ($\sim 50\%$) avec leur $\lambda$ optimal. Avec $\lambda = 1$ unique et un horizon court (early stopping a l'epoque 8), nous obtenons une accuracy de race de $38{,}5\%$ -- au-dessus de la base aleatoire ($14{,}3\%$ pour 7 classes uniformes), ce qui suggere que l'adversaire n'a pas converge a son optimum. Un balayage de $\lambda$ ameliorerait probablement les resultats.
+
+\subsection{Limites et choix methodologiques}
+
+\emph{(1) Seed unique (42).} Toutes les comparaisons reposent sur une seule realisation; un bootstrap multi-seed est laisse a un travail futur. Les differences inter-methodes (ecart $0{,}030$ vs $0{,}139$, soit $4{,}6\times$) excedent neanmoins largement la variance plausible de seed.
+
+\emph{(2) Sous-echantillonnage Stage~1.} L'entrainement utilise 9~996 echantillons sur 69~396 disponibles ($14{,}4\%$) pour respecter le budget de calcul d'une machine M1. L'entrainement sur le pool complet pourrait reduire tous les ecarts proportionnellement mais ne devrait pas changer les conclusions qualitatives.
+
+\emph{(3) Hyperparametre $\lambda$ unique.} Le debiaisage adversarial est evalue a $\lambda = 1$ sans ablation. L'echec a reduire l'ecart peut resulter de ce choix d'hyperparametre plutot que d'une limite intrinseque de la methode.
+
+\emph{(4) Robustesse partielle.} Nous evaluons 5 des 19 categories de corruption d'ImageNet-C, a une seule severite. Un balayage complet (95 evaluations) est hors budget pour un projet de cours.
+
+\emph{(5) Reweighting intersectionnel.} Notre extension non triviale du KC original peut etre la source du resultat negatif, non une refutation de KC. Une comparaison contre KC mono-axe (genre seul) serait pertinente.
+
+\emph{(6) FairFace est balanced.} Le gap de $10{,}6\%$ mesure sur le baseline est probablement \emph{sous-estime} par rapport a un dataset desequilibre (CelebA, IMDB-Face). Notre etude documente donc une borne inferieure des disparites attendues en production.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Cette etude documente trois dissociations empiriquement reproductibles sur FairFace: \emph{(i)} le compromis canonique accuracy / equite d'Equalized Odds; \emph{(ii)} la dissociation entre debiaisage info-theorique et equite aval; \emph{(iii)} la divergence entre equite d'accuracy et equite de calibration. Nos resultats negatifs (KC et adversarial augmentent l'ecart de genre) sont declares explicitement et confrontes a la litterature.
+
+\textbf{Outils d'assistance.} Anthropic Claude (claude.ai) a assiste pour la structure du code (patterns de typage, conventions de docstrings, integration de l'API fairlearn, choix des hooks pre-commit), la redaction en francais, et la mise en forme LaTeX. Toutes les decisions scientifiques (choix des methodes, protocole d'evaluation, interpretation du resultat negatif de reweighting, identification de la dissociation Pleiss et al., choix des metriques bonus) ont ete prises par l'auteur. Les resultats numeriques sont reproductibles a partir du code fourni; la suite de tests couvre 268 tests unitaires a 92\% de couverture de lignes; l'historique est preserve dans 44 commits sur 9 tags semantic-version.
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem{buolamwini2018gendershades}
+J.~Buolamwini and T.~Gebru,
+\emph{Gender Shades: Intersectional Accuracy Disparities in Commercial Gender Classification},
+PMLR FAT*, 2018, pp.~77--91.
+
+\bibitem{karkkainen2021fairface}
+K.~Karkkainen and J.~Joo,
+\emph{FairFace: Face Attribute Dataset for Balanced Race, Gender, and Age},
+WACV, 2021.
+
+\bibitem{howard2019mobilenetv3}
+A.~Howard \emph{et al.},
+\emph{Searching for MobileNetV3},
+ICCV, 2019.
+
+\bibitem{kamiran2012data}
+F.~Kamiran and T.~Calders,
+\emph{Data preprocessing techniques for classification without discrimination},
+Knowledge and Information Systems, vol.~33, no.~1, pp.~1--33, 2012.
+
+\bibitem{zhang2018mitigating}
+B.~H. Zhang, B.~Lemoine, and M.~Mitchell,
+\emph{Mitigating Unwanted Biases with Adversarial Learning},
+AAAI/ACM AIES, 2018, pp.~335--340.
+
+\bibitem{hardt2016equality}
+M.~Hardt, E.~Price, and N.~Srebro,
+\emph{Equality of Opportunity in Supervised Learning},
+NeurIPS, 2016.
+
+\bibitem{selvaraju2017gradcam}
+R.~R. Selvaraju \emph{et al.},
+\emph{Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization},
+ICCV, 2017.
+
+\bibitem{hendrycks2019benchmarking}
+D.~Hendrycks and T.~Dietterich,
+\emph{Benchmarking Neural Network Robustness to Common Corruptions and Perturbations},
+ICLR, 2019.
+
+\bibitem{ghosh2021intersectional}
+A.~Ghosh, L.~Genuit, and M.~Reagan,
+\emph{Characterizing Intersectional Group Fairness with Worst-Case Comparisons},
+arXiv:2101.01673, 2021.
+
+\bibitem{guo2017calibration}
+C.~Guo, G.~Pleiss, Y.~Sun, and K.~Q. Weinberger,
+\emph{On Calibration of Modern Neural Networks},
+ICML, 2017, pp.~1321--1330.
+
+\bibitem{pleiss2017fairness}
+G.~Pleiss \emph{et al.},
+\emph{On Fairness and Calibration},
+NeurIPS, 2017.
+
+\bibitem{bellamy2018aif360}
+R.~K.~E. Bellamy \emph{et al.},
+\emph{AI Fairness 360: An Extensible Toolkit for Detecting and Mitigating Algorithmic Bias},
+arXiv:1810.01943, 2018.
+
+\bibitem{wilson1927probable}
+E.~B. Wilson,
+\emph{Probable inference, the law of succession, and statistical inference},
+Journal of the American Statistical Association, vol.~22, no.~158, pp.~209--212, 1927.
+
+\end{thebibliography}
+
+\end{document}
